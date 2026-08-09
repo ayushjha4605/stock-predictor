@@ -63,23 +63,32 @@ model = StockLSTM()
 model.load_state_dict(torch.load('stock_model.pth', map_location=torch.device('cpu')))
 model.eval()
 
-with open('scaler.pkl', 'rb') as f:
-    scaler = pickle.load(f)
-with open('last_60.pkl', 'rb') as f:
-    last_60 = pickle.load(f)
-
 stocks = {'AAPL': 'Apple', 'GOOGL': 'Google', 'MSFT': 'Microsoft', 'AMZN': 'Amazon', 'TSLA': 'Tesla'}
 
-def predict_next(last_seq, days=7):
+def fetch_and_predict(stock, days=7):
+    # fetch live data
+    hist = yf.download(stock, period='1y')
+    close = hist['Close'].values.flatten()
+
+    # scale this stock
+    scaler = MinMaxScaler()
+    scaled = scaler.fit_transform(close.reshape(-1,1)).flatten()
+
+    # last 60 days
+    last_60 = scaled[-60:].tolist()
+
+    # predict
     preds = []
-    seq = last_seq.copy()
+    seq = last_60.copy()
     for _ in range(days):
         x = torch.tensor([seq[-60:]], dtype=torch.float32).unsqueeze(-1)
         with torch.no_grad():
             p = model(x).item()
         preds.append(p)
         seq.append(p)
-    return scaler.inverse_transform(np.array(preds).reshape(-1,1)).flatten()
+
+    pred_prices = scaler.inverse_transform(np.array(preds).reshape(-1,1)).flatten()
+    return hist, pred_prices, close[-1]
 
 # --- ui ---
 st.markdown('<p class="main-title">Stock Price Predictor</p>', unsafe_allow_html=True)
@@ -87,17 +96,19 @@ st.markdown('<p class="subtitle">Powered by LSTM &mdash; PyTorch</p>', unsafe_al
 
 col1, col2 = st.columns([1, 2])
 
+pred_prices = None
+current_price = None
+
 with col1:
     stock = st.selectbox('Stock', list(stocks.keys()), format_func=lambda x: f"{x} - {stocks[x]}")
     days = st.slider('Predict days ahead', 1, 30, 7)
 
     if st.button('Predict'):
         with st.spinner('Fetching data & predicting...'):
-            pred_prices = predict_next(last_60, days)
+            hist, pred_prices, current_price = fetch_and_predict(stock, days)
 
-            last_actual = scaler.inverse_transform(np.array([[last_60[-1]]]))[0][0]
-            change = pred_prices[-1] - last_actual
-            pct = (change / last_actual) * 100
+            change = pred_prices[-1] - current_price
+            pct = (change / current_price) * 100
 
             st.markdown(f'''
             <div class="pred-box">
@@ -109,27 +120,22 @@ with col1:
             </div>
             ''', unsafe_allow_html=True)
 
-            # metrics
             mc1, mc2, mc3 = st.columns(3)
             with mc1:
-                st.markdown(f'<div class="stat-card"><div class="stat-value">${last_actual:.2f}</div><div class="stat-label">Current</div></div>', unsafe_allow_html=True)
+                st.markdown(f'<div class="stat-card"><div class="stat-value">${current_price:.2f}</div><div class="stat-label">Current</div></div>', unsafe_allow_html=True)
             with mc2:
                 st.markdown(f'<div class="stat-card"><div class="stat-value">${pred_prices[-1]:.2f}</div><div class="stat-label">Predicted</div></div>', unsafe_allow_html=True)
             with mc3:
                 st.markdown(f'<div class="stat-card"><div class="stat-value">{days}</div><div class="stat-label">Days Ahead</div></div>', unsafe_allow_html=True)
 
 with col2:
-    try:
-        hist = yf.download(stock, period='6mo')
+    if pred_prices is not None:
         fig = go.Figure()
         fig.add_trace(go.Scatter(x=hist.index, y=hist['Close'], name='Actual', line=dict(color='#7b2ff7', width=2)))
-
-        if 'pred_prices' in dir():
-            future_dates = [hist.index[-1] + timedelta(days=i+1) for i in range(len(pred_prices))]
-            fig.add_trace(go.Scatter(x=future_dates, y=pred_prices, name='Predicted', line=dict(color='#00d2ff', width=2, dash='dash')))
-
+        future_dates = [hist.index[-1] + timedelta(days=i+1) for i in range(len(pred_prices))]
+        fig.add_trace(go.Scatter(x=future_dates, y=pred_prices, name='Predicted', line=dict(color='#00d2ff', width=2, dash='dash')))
         fig.update_layout(template='plotly_dark', height=450, margin=dict(l=20, r=20, t=30, b=20),
                          paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)')
         st.plotly_chart(fig, use_container_width=True)
-    except:
+    else:
         st.info('Select a stock and click Predict')
