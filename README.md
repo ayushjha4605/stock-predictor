@@ -35,4 +35,4 @@ Select a stock, choose the forecast horizon, and the app plots historical prices
 
 ## Author
 
-Ayush Kumar Jha — BS Computer Science & Data Analytics, IIT Patna (Class of 2028).
+Ayush Kumar Jha — Computer Science & Data Analytics, IIT Patna (Class of 2028).
